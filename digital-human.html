@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Avatar Studio V3 · AI肢体数字人</title>
+  <link rel="stylesheet" href="./digital-human.css">
+</head>
+<body>
+  <main class="studio-shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">LOCAL AVATAR STUDIO V3</p>
+        <h1>Avatar Studio V3</h1>
+        <p class="hero-copy">EchoMimicV3 Flash 声音驱动头肩、手臂与上半身，再用 MuseTalk 1.5 精修口型，一次交付完整数字人视频。</p>
+        <div class="capability-strip" aria-label="核心能力">
+          <span>F5‑TTS 音色克隆</span><span>EchoMimicV3 半身动作</span><span>MuseTalk 1.5 口型</span><span>Studio 高质量</span><span>中英双语</span>
+        </div>
+      </div>
+      <div class="privacy-badge" aria-label="本地隐私保护">
+        <strong>WINDOWS 本地版</strong>
+        <span>素材与成片不离开电脑</span>
+      </div>
+    </header>
+
+    <section class="status-grid" aria-label="运行环境">
+      <article class="status-card">
+        <span class="status-dot" id="previewDot"></span>
+        <div><strong>无跳帧预览</strong><small id="previewStatus">检测中</small></div>
+      </article>
+      <article class="status-card">
+        <span class="status-dot" id="voiceDot"></span>
+        <div><strong>音色克隆</strong><small id="voiceStatus">检测中</small></div>
+      </article>
+      <article class="status-card">
+        <span class="status-dot" id="lipDot"></span>
+        <div><strong>口型同步</strong><small id="lipStatus">检测中</small></div>
+      </article>
+      <article class="status-card motion-status-card">
+        <span class="status-dot" id="motionDot"></span>
+        <div><strong>AI肢体动作</strong><small id="motionStatus">检测中</small></div>
+      </article>
+      <article class="status-card">
+        <span class="status-dot" id="gpuDot"></span>
+        <div><strong>GPU</strong><small id="gpuStatus">检测中</small></div>
+      </article>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="form-column">
+        <section class="panel">
+          <div class="panel-head">
+            <span class="step-number">01</span>
+            <div><h2>角色与音色素材</h2><p>选择一段2～15秒、正脸清晰、自然说话且背景稳定的视频。</p></div>
+          </div>
+
+          <label class="field-block">
+            <span>参考视频</span>
+            <div class="path-row">
+              <input id="referenceVideo" type="text" placeholder="请选择人物参考视频">
+              <button id="chooseVideoButton" class="secondary-button" type="button">选择视频</button>
+            </div>
+          </label>
+
+          <div class="two-column">
+            <label class="field-block">
+              <span>截取起点（秒）</span>
+              <input id="referenceStart" type="number" min="0" step="0.1" value="0">
+            </label>
+            <label class="field-block">
+              <span>参考长度（2～15秒）</span>
+              <input id="referenceDuration" type="number" min="2" max="15" step="0.1" value="10">
+            </label>
+          </div>
+
+          <video id="referencePreview" class="video-preview" controls playsinline></video>
+          <p class="source-warning">最佳效果：人物面部至少占画面高度20%，无遮挡、无烧录字幕、光线稳定；参考声音保持单人、无音乐、无混响。</p>
+
+          <label class="field-block">
+            <span>参考声音对应原文</span>
+            <textarea id="referenceText" rows="3" placeholder="准确填写参考片段中说出的英文或中文；文字与声音越一致，克隆音色越稳定。"></textarea>
+          </label>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="step-number">02</span>
+            <div><h2>目标解说</h2><p>支持中文、英文及混合文案；自然语速模式会自动以真实配音长度生成成片。</p></div>
+          </div>
+
+          <label class="field-block">
+            <span>完整文案</span>
+            <textarea id="scriptText" rows="10" placeholder="在这里粘贴约50秒解说文案……"></textarea>
+          </label>
+          <div class="text-metrics">
+            <span id="wordCount">0词 / 0字</span>
+            <span id="durationHint">英文50秒建议约110～135词</span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <span class="step-number">03</span>
+            <div><h2>生成设置</h2><p>推荐 AI 半身动作：从参考人物生成新的头肩、手臂和手势；稳定口型模式保留原视频动作。</p></div>
+          </div>
+
+          <div class="two-column">
+            <label class="field-block">
+              <span>动作引擎</span>
+              <select id="motionEngine">
+                <option value="ai_body" selected>AI半身动作 · EchoMimicV3（推荐）</option>
+                <option value="source">稳定口型 · 保留参考动作</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span>肢体动作幅度</span>
+              <select id="motionIntensity">
+                <option value="subtle">轻微 · 主播式</option>
+                <option value="natural" selected>自然 · 讲解式</option>
+                <option value="expressive">明显 · 表达力强</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="ai-motion-options" id="aiMotionOptions">
+            <div class="feature-callout">
+              <strong>真正生成新动作</strong>
+              <span>不再把一段视频反复正放/倒放。AI 会依据语音和提示词生成新的头部、肩膀、手臂与上半身动作。</span>
+            </div>
+            <div class="two-column">
+              <label class="field-block">
+                <span>AI 动作清晰度</span>
+                <select id="motionResolution">
+                  <option value="512" selected>兼容 512 · RTX 3060 推荐</option>
+                  <option value="576">高清 576 · 更慢</option>
+                </select>
+              </label>
+              <label class="field-block">
+                <span>动作随机种子</span>
+                <input id="motionSeed" type="number" min="0" max="2147483647" step="1" value="43">
+              </label>
+            </div>
+            <label class="field-block">
+              <span>动作提示词（可选）</span>
+              <textarea id="motionPrompt" rows="3" maxlength="600" placeholder="例如：自然看镜头，讲到重点时轻微抬手，肩膀放松，手势克制。"></textarea>
+            </label>
+          </div>
+
+          <div class="two-column">
+            <label class="field-block">
+              <span>时长策略</span>
+              <select id="durationMode">
+                <option value="natural" selected>自然语速（推荐）</option>
+                <option value="fixed">固定成片时长</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span>目标时长（秒）</span>
+              <input id="targetDuration" type="number" min="5" max="300" step="1" value="50">
+            </label>
+          </div>
+
+          <div class="two-column">
+            <label class="field-block">
+              <span>参考动作延展（稳定口型模式）</span>
+              <select id="motionMode">
+                <option value="natural" selected>自然变化无跳帧（推荐）</option>
+                <option value="pingpong">标准往返无跳帧</option>
+                <option value="hold">稳定定帧</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span>生成质量</span>
+              <select id="qualityPreset">
+                <option value="studio" selected>Studio 高质量（推荐）</option>
+                <option value="fast">快速预览</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="two-column">
+            <label class="field-block">
+              <span>声音速度</span>
+              <select id="voiceSpeed">
+                <option value="0.9">舒缓 0.9×</option>
+                <option value="1" selected>自然 1.0×</option>
+                <option value="1.05">利落 1.05×</option>
+                <option value="1.1">快速 1.1×</option>
+              </select>
+            </label>
+            <label class="field-block">
+              <span>字幕输出</span>
+              <select id="subtitleMode">
+                <option value="off">不生成字幕</option>
+                <option value="sidecar" selected>生成独立SRT</option>
+                <option value="burned">烧录到画面</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field-block">
+            <span>输出名称</span>
+            <input id="outputName" type="text" value="Seedance数字人">
+          </label>
+
+          <label class="checkbox-row" id="fixedDurationOptions">
+            <input id="exactDuration" type="checkbox" checked>
+            <span>固定时长时自动微调语速并补齐静音（建议误差不超过15%）</span>
+          </label>
+        </section>
+
+        <div class="action-bar">
+          <button id="previewButton" class="secondary-button large" type="button">先做无跳帧预览</button>
+          <button id="generateButton" class="primary-button large" type="button">生成完整数字人</button>
+          <button id="cancelButton" class="danger-button large" type="button" disabled>取消</button>
+        </div>
+      </div>
+
+      <aside class="result-column">
+        <section class="panel sticky-panel">
+          <div class="panel-head compact">
+            <span class="step-number">04</span>
+            <div><h2>任务与结果</h2><p id="jobState">等待任务</p></div>
+          </div>
+
+          <div class="progress-track"><span id="progressBar"></span></div>
+          <div class="progress-meta"><strong id="progressValue">0%</strong><span id="progressMessage">尚未开始</span></div>
+
+          <video id="resultPreview" class="video-preview result-video" controls playsinline></video>
+
+          <div class="result-actions">
+            <button id="openResultButton" class="primary-button" type="button" disabled>打开结果</button>
+            <button id="revealResultButton" class="secondary-button" type="button" disabled>文件位置</button>
+            <button id="openSubtitleButton" class="secondary-button" type="button" disabled>打开字幕</button>
+          </div>
+
+          <div class="notice" id="readinessNotice">
+            正在检测本地音色、口型和GPU运行环境。
+          </div>
+          <div class="install-actions">
+            <button id="installAiButton" class="secondary-button" type="button">安装AI组件</button>
+            <button id="refreshStatusButton" class="secondary-button" type="button">刷新安装状态</button>
+          </div>
+
+          <details class="log-box">
+            <summary>运行日志</summary>
+            <pre id="jobLogs">暂无日志</pre>
+          </details>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script src="./digital-human.js"></script>
+</body>
+</html>

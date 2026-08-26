@@ -1,0 +1,31 @@
+# Build outputs
+build/
+dist/
+*.zip
+*.exe
+*.pdb
+data-location.txt
+
+# Local runtimes and heavyweight AI components
+runtime/
+ffmpeg.exe
+ffprobe.exe
+voice-studio/.venv*/
+voice-studio/runtime/
+voice-studio/downloads/
+voice-studio/engines/
+voice-studio/models/
+
+# User-owned data: never commit or replace
+voice-studio/jobs/
+voice-studio/output/
+voice-studio/cache/
+voice-studio/backups/
+voice-studio/*.log
+
+# Python and editor caches
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+.DS_Store
