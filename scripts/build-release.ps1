@@ -39,6 +39,7 @@ foreach ($file in $rootFiles) { Copy-Item -LiteralPath (Join-Path $root $file) -
 
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "voice-studio"), (Join-Path $stage "overrides") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\digital_human_pipeline.py") -Destination (Join-Path $stage "voice-studio") -Force
+Copy-Item -LiteralPath (Join-Path $root "voice-studio\select_avatar_reference.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\download_musetalk_models.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\download_echomimic_models.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\run_installer_command.py") -Destination (Join-Path $stage "voice-studio") -Force

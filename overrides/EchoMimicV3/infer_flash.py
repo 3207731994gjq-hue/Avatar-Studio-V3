@@ -33,7 +33,7 @@ import random
 import math
 
 import librosa
-from moviepy import VideoFileClip, AudioFileClip, concatenate_videoclips
+from moviepy import VideoFileClip, AudioFileClip, concatenate_videoclips, vfx
 import pyloudnorm as pyln
 from transformers import Wav2Vec2FeatureExtractor
 from src.wav2vec2 import Wav2Vec2Model
@@ -63,6 +63,7 @@ def parse_args():
     parser.add_argument("--sampler_name", type=str, default="Flow_Unipc", choices=["Flow", "Flow_Unipc", "Flow_DPM++"], help="Sampler name")
     parser.add_argument("--video_length", type=int, default=81, help="Video length")
     parser.add_argument("--partial_video_length", type=int, default=49, help="Chunk size; 49 is recommended for 12 GB GPUs")
+    parser.add_argument("--chunk_overlap_frames", type=int, default=8, help="Frames blended across chunk boundaries")
     parser.add_argument("--guidance_scale", type=float, default=6.0, help="Guidance scale")
     parser.add_argument("--audio_guidance_scale", type=float, default=3.0, help="Audio guidance scale")
     parser.add_argument("--audio_scale", type=float, default=1.0, help="Audio scale")
@@ -176,6 +177,7 @@ def main():
     sampler_name = args.sampler_name
     video_length = args.video_length
     partial_video_length = args.partial_video_length
+    chunk_overlap_frames = args.chunk_overlap_frames
     guidance_scale = args.guidance_scale
     audio_guidance_scale = args.audio_guidance_scale
     audio_scale = args.audio_scale
@@ -402,19 +404,25 @@ def main():
         compression = int(vae.config.temporal_compression_ratio)
         partial_video_length = max(5, int(partial_video_length))
         partial_video_length = ((partial_video_length - 1) // compression) * compression + 1
-        current_ref = Image.fromarray(ref_start).convert("RGB")
+        identity_ref = Image.fromarray(ref_start).convert("RGB")
+        current_ref = identity_ref.copy()
         sample_size_0, sample_size_1 = get_sample_size(current_ref, sample_size)
         chunk_paths = []
+        chunk_overlaps = []
         cursor = 0
         chunk_index = 0
+        chunk_overlap_frames = max(0, int(chunk_overlap_frames))
+        chunk_overlap_frames = min(chunk_overlap_frames, max(0, partial_video_length - compression - 1))
 
         while cursor < video_length_actual:
             first_chunk = chunk_index == 0
-            capacity = partial_video_length if first_chunk else partial_video_length - 1
-            append_count = min(capacity, video_length_actual - cursor)
-            requested_frames = append_count if first_chunk else append_count + 1
+            overlap = 0 if first_chunk else min(chunk_overlap_frames, max(0, cursor - 1))
+            capacity = partial_video_length if first_chunk else max(1, partial_video_length - 1 - overlap)
+            new_count = min(capacity, video_length_actual - cursor)
+            output_count = new_count if first_chunk else overlap + new_count
+            requested_frames = output_count if first_chunk else output_count + 1
             generation_frames = ((max(1, requested_frames) - 1 + compression - 1) // compression) * compression + 1
-            audio_start = 0 if first_chunk else max(0, cursor - 1)
+            audio_start = 0 if first_chunk else max(0, cursor - overlap - 1)
             chunk_audio = audio_windows[audio_start:audio_start + generation_frames]
             if chunk_audio.shape[0] < generation_frames:
                 padding = chunk_audio[-1:].repeat(generation_frames - chunk_audio.shape[0], 1, 1, 1)
@@ -433,10 +441,17 @@ def main():
                 video_length=generation_frames,
                 sample_size=[sample_size_0, sample_size_1],
             )
-            generator = torch.Generator(device=device).manual_seed(seed + chunk_index)
+            # The temporal latent starts from the previous chunk's overlap
+            # anchor, while CLIP always sees the original identity image. This
+            # keeps pose continuity without recursively changing the person's
+            # age, eye size, or face shape over a long video.
+            clip_image = identity_ref.resize(
+                [sample_size_1, sample_size_0], resample=Image.Resampling.LANCZOS
+            )
+            generator = torch.Generator(device=device).manual_seed(seed)
             print(
                 f"Generating chunk {chunk_index + 1}: frames={generation_frames}, "
-                f"output={append_count}, cursor={cursor}/{video_length_actual}"
+                f"new={new_count}, overlap={overlap}, cursor={cursor}/{video_length_actual}"
             )
             sample = pipeline(
                 prompt,
@@ -464,25 +479,41 @@ def main():
             ).videos
 
             if first_chunk:
-                output_sample = sample[:, :, :append_count]
-                last_index = append_count - 1
+                output_sample = sample[:, :, :output_count]
+                next_anchor_index = max(0, output_count - chunk_overlap_frames - 1)
             else:
-                output_sample = sample[:, :, 1:append_count + 1]
-                last_index = append_count
-            last_frame = sample[0, :, last_index].permute(1, 2, 0).clamp(0, 1).numpy()
-            current_ref = Image.fromarray((last_frame * 255).astype(np.uint8)).convert("RGB")
+                output_sample = sample[:, :, 1:output_count + 1]
+                next_anchor_index = max(0, output_count - chunk_overlap_frames)
+            anchor_frame = sample[0, :, next_anchor_index].permute(1, 2, 0).clamp(0, 1).numpy()
+            current_ref = Image.fromarray((anchor_frame * 255).astype(np.uint8)).convert("RGB")
             chunk_path = os.path.join(save_path, f"{image_name}_chunk_{chunk_index:04d}.mp4")
             save_videos_grid(output_sample, chunk_path, fps=fps)
             chunk_paths.append(chunk_path)
+            chunk_overlaps.append(overlap)
 
-            cursor += append_count
+            cursor += new_count
             chunk_index += 1
             del sample, output_sample, chunk_audio, input_video, input_video_mask
             gc.collect()
             torch.cuda.empty_cache()
 
         clips = [VideoFileClip(path) for path in chunk_paths]
-        video_clip = clips[0] if len(clips) == 1 else concatenate_videoclips(clips, method="chain")
+        if len(clips) == 1:
+            video_clip = clips[0]
+        else:
+            blended_clips = [clips[0]]
+            for clip, overlap in zip(clips[1:], chunk_overlaps[1:]):
+                overlap_duration = overlap / fps
+                blended_clips.append(
+                    clip.with_effects([vfx.CrossFadeIn(overlap_duration)])
+                    if overlap_duration > 0
+                    else clip
+                )
+            video_clip = concatenate_videoclips(
+                blended_clips,
+                method="compose",
+                padding=-(chunk_overlap_frames / fps),
+            )
         fitted_audio = audio_clip.subclipped(0, cursor / fps)
         final_clip = video_clip.with_audio(fitted_audio)
         final_clip.write_videofile(output_video_path, codec="libx264", audio_codec="aac", fps=fps, threads=2)

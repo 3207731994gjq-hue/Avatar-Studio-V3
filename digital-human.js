@@ -22,9 +22,13 @@ const elements = {
   durationMode: document.querySelector("#durationMode"),
   motionEngine: document.querySelector("#motionEngine"),
   motionIntensity: document.querySelector("#motionIntensity"),
+  motionStyle: document.querySelector("#motionStyle"),
+  handSafety: document.querySelector("#handSafety"),
   motionResolution: document.querySelector("#motionResolution"),
+  motionReferenceTime: document.querySelector("#motionReferenceTime"),
   motionSeed: document.querySelector("#motionSeed"),
   motionPrompt: document.querySelector("#motionPrompt"),
+  motionPromptCount: document.querySelector("#motionPromptCount"),
   aiMotionOptions: document.querySelector("#aiMotionOptions"),
   motionMode: document.querySelector("#motionMode"),
   qualityPreset: document.querySelector("#qualityPreset"),
@@ -64,6 +68,14 @@ elements.scriptText.addEventListener("input", updateTextMetrics);
 elements.targetDuration.addEventListener("input", updateTextMetrics);
 elements.durationMode.addEventListener("change", updateDurationMode);
 elements.motionEngine.addEventListener("change", updateMotionEngine);
+elements.motionPrompt.addEventListener("input", updateMotionPromptCount);
+document.querySelectorAll("[data-motion-example]").forEach((button) => {
+  button.addEventListener("click", () => {
+    elements.motionPrompt.value = button.dataset.motionExample || "";
+    updateMotionPromptCount();
+    saveForm();
+  });
+});
 elements.previewButton.addEventListener("click", () => startJob("preview"));
 elements.generateButton.addEventListener("click", () => startJob("full"));
 elements.cancelButton.addEventListener("click", cancelJob);
@@ -77,6 +89,7 @@ restoreForm();
 updateReferencePreview();
 updateDurationMode();
 updateMotionEngine();
+updateMotionPromptCount();
 updateTextMetrics();
 if (window.location.protocol === "file:") {
   showLocalFileLaunchError();
@@ -196,7 +209,7 @@ function updateTextMetrics() {
   const recommendedMax = Math.round(target / 60 * 162);
   elements.wordCount.textContent = `${englishWords}词 / ${chineseChars}个汉字`;
   elements.durationHint.textContent = elements.durationMode.value === "natural"
-    ? "自然语速将以实际配音长度决定成片时长"
+    ? "自然语速会自动防止过快朗读，并以优化后的配音长度生成成片"
     : `英文${target}秒建议约${recommendedMin}～${recommendedMax}词`;
   saveForm();
 }
@@ -221,6 +234,11 @@ function updateMotionEngine() {
   saveForm();
 }
 
+function updateMotionPromptCount() {
+  const length = elements.motionPrompt.value.length;
+  elements.motionPromptCount.textContent = `${length} / 1200`;
+}
+
 function collectPayload(mode) {
   return {
     mode,
@@ -233,7 +251,10 @@ function collectPayload(mode) {
     durationMode: elements.durationMode.value,
     motionEngine: elements.motionEngine.value,
     motionIntensity: elements.motionIntensity.value,
+    motionStyle: elements.motionStyle.value,
+    handSafety: elements.handSafety.value,
     motionResolution: Number(elements.motionResolution.value) || 512,
+    motionReferenceTime: Number.isFinite(Number(elements.motionReferenceTime.value)) ? Number(elements.motionReferenceTime.value) : -1,
     motionSeed: Number(elements.motionSeed.value) || 43,
     motionPrompt: elements.motionPrompt.value.trim(),
     motionMode: elements.motionMode.value,
@@ -387,7 +408,10 @@ function saveForm() {
     durationMode: elements.durationMode.value,
     motionEngine: elements.motionEngine.value,
     motionIntensity: elements.motionIntensity.value,
+    motionStyle: elements.motionStyle.value,
+    handSafety: elements.handSafety.value,
     motionResolution: elements.motionResolution.value,
+    motionReferenceTime: elements.motionReferenceTime.value,
     motionSeed: elements.motionSeed.value,
     motionPrompt: elements.motionPrompt.value,
     motionMode: elements.motionMode.value,
@@ -417,6 +441,10 @@ function restoreForm() {
       localStorage.setItem("digitalHumanMotionEngineVersion", "3");
     }
     if (!data.durationMode) elements.durationMode.value = "natural";
+    if (!data.motionStyle) elements.motionStyle.value = "presenter";
+    if (!data.handSafety) elements.handSafety.value = "safe";
+    if (data.motionReferenceTime === undefined) elements.motionReferenceTime.value = "-1";
+    updateMotionPromptCount();
   } catch (error) {
     // Ignore stale local form data.
   }

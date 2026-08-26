@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Avatar Studio V3 · AI肢体数字人</title>
-  <link rel="stylesheet" href="./digital-human.css">
+  <link rel="stylesheet" href="./digital-human.css?v=3.1.0">
 </head>
 <body>
   <main class="studio-shell">
@@ -124,8 +124,28 @@
 
           <div class="ai-motion-options" id="aiMotionOptions">
             <div class="feature-callout">
-              <strong>真正生成新动作</strong>
-              <span>不再把一段视频反复正放/倒放。AI 会依据语音和提示词生成新的头部、肩膀、手臂与上半身动作。</span>
+              <strong>动作描述会真正参与生成</strong>
+              <span>系统会把中文动作要求转换为模型控制词，并自动选择清晰表情帧、稳定人物身份、柔化动作分块接缝。</span>
+            </div>
+            <div class="two-column">
+              <label class="field-block">
+                <span>动作风格</span>
+                <select id="motionStyle">
+                  <option value="presenter" selected>主播讲解 · 稳定自然（推荐）</option>
+                  <option value="product">产品介绍 · 适度强调</option>
+                  <option value="restrained">克制手势 · 商务沉稳</option>
+                  <option value="expressive">表达力强 · 节奏明显</option>
+                  <option value="head_shoulders">仅头肩动作 · 最稳定</option>
+                </select>
+              </label>
+              <label class="field-block">
+                <span>手部与构图保护</span>
+                <select id="handSafety">
+                  <option value="safe" selected>智能安全 · 手指保持简单（推荐）</option>
+                  <option value="hidden">手保持画面外 · 仅头肩手臂</option>
+                  <option value="simple">允许简单开放手势</option>
+                </select>
+              </label>
             </div>
             <div class="two-column">
               <label class="field-block">
@@ -136,13 +156,24 @@
                 </select>
               </label>
               <label class="field-block">
-                <span>动作随机种子</span>
-                <input id="motionSeed" type="number" min="0" max="2147483647" step="1" value="43">
+                <span>动作参考帧（秒）</span>
+                <input id="motionReferenceTime" type="number" min="-1" max="15" step="0.1" value="-1">
+                <small class="field-help">-1 为自动挑选清晰、稳定、嘴部较自然的画面；也可填写片段内的具体秒数。</small>
               </label>
             </div>
             <label class="field-block">
-              <span>动作提示词（可选）</span>
-              <textarea id="motionPrompt" rows="3" maxlength="600" placeholder="例如：自然看镜头，讲到重点时轻微抬手，肩膀放松，手势克制。"></textarea>
+              <span>肢体动作运动方式描述（可选）</span>
+              <textarea id="motionPrompt" rows="5" maxlength="1200" placeholder="例如：保持正面站立并看镜头，肩膀放松；普通句子只轻微点头；讲到重点时右前臂缓慢抬到胸口，做一次克制的开放手势；句末停顿后回到自然姿势；全程避免大幅转身和快速挥手。"></textarea>
+              <span class="field-meta"><small>建议按“起始姿势 → 普通句 → 重点句 → 句末复位 → 禁止动作”描述。</small><small id="motionPromptCount">0 / 1200</small></span>
+            </label>
+            <div class="motion-examples" aria-label="动作描述示例">
+              <button type="button" data-motion-example="保持正面站立并直视镜头，肩膀放松；说话时轻微点头，重点词处右前臂缓慢抬起做一次小幅开放手势；句末停顿并回到自然姿势；避免转身、耸肩和快速挥手。">填入主播讲解示例</button>
+              <button type="button" data-motion-example="上半身保持稳定，眼神看镜头；只做自然眨眼、轻微点头和缓慢肩部重心变化；双手始终保持在画面之外；每句话结束时短暂停顿。">填入最稳定示例</button>
+              <button type="button" data-motion-example="自然介绍产品，身体略微前倾表达兴趣；重点处用单次开放手势强调，手臂缓慢抬起、短暂停留、再平稳放下；不要连续挥手，不要做复杂手指动作。">填入产品介绍示例</button>
+            </div>
+            <label class="field-block compact-field">
+              <span>动作随机种子</span>
+              <input id="motionSeed" type="number" min="0" max="2147483647" step="1" value="43">
             </label>
           </div>
 
@@ -183,7 +214,7 @@
               <span>声音速度</span>
               <select id="voiceSpeed">
                 <option value="0.9">舒缓 0.9×</option>
-                <option value="1" selected>自然 1.0×</option>
+                <option value="1" selected>自然 1.0× · 自动防过快</option>
                 <option value="1.05">利落 1.05×</option>
                 <option value="1.1">快速 1.1×</option>
               </select>
@@ -251,6 +282,6 @@
     </section>
   </main>
 
-  <script src="./digital-human.js"></script>
+  <script src="./digital-human.js?v=3.1.0"></script>
 </body>
 </html>

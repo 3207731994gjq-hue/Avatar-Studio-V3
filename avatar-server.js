@@ -13,6 +13,7 @@ const outputDir = path.join(digitalHumanRoot, "output");
 const jobsDir = path.join(digitalHumanRoot, "jobs");
 const pipelinePath = path.join(appRoot, "voice-studio", "digital_human_pipeline.py");
 const installerPath = path.join(appRoot, "InstallDigitalHumanAI.ps1");
+const studioVersion = readStudioVersion();
 const f5Python = path.join(digitalHumanRoot, ".venv-f5", "Scripts", "python.exe");
 const legacyPython = path.join(digitalHumanRoot, ".venv", "Scripts", "python.exe");
 const museTalkPython = path.join(digitalHumanRoot, ".venv-musetalk", "Scripts", "python.exe");
@@ -45,6 +46,7 @@ const mimeTypes = {
 
 fs.mkdirSync(outputDir, { recursive: true });
 fs.mkdirSync(jobsDir, { recursive: true });
+applyBundledEngineOverrides();
 
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url, `http://${request.headers.host || "127.0.0.1"}`);
@@ -117,6 +119,31 @@ function executableAvailable(candidate) {
   return path.isAbsolute(candidate) ? fs.existsSync(candidate) : true;
 }
 
+function readStudioVersion() {
+  try {
+    const value = JSON.parse(fs.readFileSync(path.join(appRoot, "version.json"), "utf8")).version;
+    return String(value || "3.1.0");
+  } catch (_) {
+    return "3.1.0";
+  }
+}
+
+function applyBundledEngineOverrides() {
+  const bundled = path.join(appRoot, "overrides", "EchoMimicV3", "infer_flash.py");
+  const target = path.join(digitalHumanRoot, "engines", "EchoMimicV3", "infer_flash.py");
+  if (!fs.existsSync(bundled) || !fs.existsSync(path.dirname(target))) return;
+  try {
+    const source = fs.readFileSync(bundled);
+    const existing = fs.existsSync(target) ? fs.readFileSync(target) : null;
+    if (!existing || !source.equals(existing)) {
+      fs.copyFileSync(bundled, target);
+      console.log("Applied bundled EchoMimicV3 continuity update.");
+    }
+  } catch (error) {
+    console.warn(`Unable to apply EchoMimicV3 update: ${error.message}`);
+  }
+}
+
 function serveStatic(request, response, url) {
   const allowed = new Set(["/digital-human.html", "/digital-human.css", "/digital-human.js", "/version.json"]);
   const pathname = url.pathname === "/" ? "/digital-human.html" : decodeURIComponent(url.pathname);
@@ -172,7 +199,7 @@ async function handleStatus(response) {
   const previewReady = executableAvailable(ffmpegPath) && fs.existsSync(pipelinePath) && fs.existsSync(python);
   const status = {
     ok: true,
-    studioVersion: "3.0.0",
+    studioVersion,
     ffmpeg: executableAvailable(ffmpegPath),
     pipeline: fs.existsSync(pipelinePath),
     python: fs.existsSync(python),
@@ -194,6 +221,11 @@ async function handleStatus(response) {
       semanticBodyMotion: true,
       motionPrompt: true,
       motionIntensity: true,
+      motionStyle: true,
+      handSafety: true,
+      automaticReferenceFrame: true,
+      chunkCrossfade: true,
+      naturalPaceProtection: true,
       safeUpdater: true,
     },
     previewReady,
@@ -265,9 +297,12 @@ async function handleStart(request, response) {
     outputName: String(body.outputName || "AvatarStudio数字人").trim(),
     motionEngine: body.motionEngine === "ai_body" ? "ai_body" : "source",
     motionIntensity: ["subtle", "natural", "expressive"].includes(body.motionIntensity) ? body.motionIntensity : "natural",
+    motionStyle: ["presenter", "product", "restrained", "expressive", "head_shoulders"].includes(body.motionStyle) ? body.motionStyle : "presenter",
+    handSafety: ["safe", "hidden", "simple"].includes(body.handSafety) ? body.handSafety : "safe",
     motionResolution: [512, 576].includes(Number(body.motionResolution)) ? Number(body.motionResolution) : 512,
+    motionReferenceTime: clamp(Number.isFinite(Number(body.motionReferenceTime)) ? Number(body.motionReferenceTime) : -1, -1, 15),
     motionSeed: clamp(Number(body.motionSeed) || 43, 0, 2_147_483_647),
-    motionPrompt: String(body.motionPrompt || "").trim().slice(0, 600),
+    motionPrompt: String(body.motionPrompt || "").trim().slice(0, 1200),
     motionMode: ["natural", "pingpong", "hold"].includes(body.motionMode) ? body.motionMode : "natural",
     durationMode: body.durationMode === "fixed" ? "fixed" : "natural",
     exactDuration: body.durationMode === "fixed" || body.exactDuration === true,

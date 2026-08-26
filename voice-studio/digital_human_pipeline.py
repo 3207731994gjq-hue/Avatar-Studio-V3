@@ -120,6 +120,96 @@ def get_video_size(ffprobe: Path, video_path: Path) -> tuple[int, int]:
     raise RuntimeError("无法读取参考视频分辨率。")
 
 
+def estimate_natural_speech_duration(text: str) -> tuple[float, int, int]:
+    english_words = len(re.findall(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)?", text or ""))
+    chinese_chars = len(re.findall(r"[\u3400-\u9fff]", text or ""))
+    # 185 English words/minute and 240 Chinese characters/minute keep an ad or
+    # presenter read energetic without the rushed 250+ WPM failure mode.
+    seconds = english_words / 185.0 * 60.0 + chinese_chars / 240.0 * 60.0
+    return seconds, english_words, chinese_chars
+
+
+def translate_motion_instructions(value: str) -> str:
+    """Add deterministic English controls for common Chinese motion wording."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    rules = (
+        (("正面站立", "保持正面", "面向镜头"), "keep a front-facing upright posture"),
+        (("看镜头", "直视镜头", "眼神看镜头"), "maintain steady eye contact with the camera"),
+        (("肩膀放松", "放松肩膀"), "keep both shoulders relaxed and level"),
+        (("轻微点头", "小幅点头"), "use occasional small and slow nods"),
+        (("点头",), "nod gently at natural sentence accents"),
+        (("右手", "右前臂", "右臂"), "use the right forearm for the requested emphasis"),
+        (("左手", "左前臂", "左臂"), "use the left forearm for the requested emphasis"),
+        (("抬手", "抬起", "举手"), "raise the forearm slowly only to chest height"),
+        (("开放手势", "打开手掌", "摊手"), "make one simple open-palm gesture with still fingers"),
+        (("缓慢", "慢慢"), "move with smooth slow acceleration and deceleration"),
+        (("停顿", "停留"), "briefly hold the pose at sentence boundaries"),
+        (("回到自然", "恢复自然", "平稳放下", "自然垂手"), "return smoothly to the relaxed starting pose"),
+        (("轻微前倾", "略微前倾"), "lean forward only slightly and then return to center"),
+        (("重心变化", "身体摆动"), "use only subtle slow upper-body weight shifts"),
+        (("手势克制", "克制手势", "小幅手势"), "keep gestures restrained and within the torso width"),
+        (("避免转身", "不要转身", "不转身"), "do not turn away from the camera"),
+        (("避免大幅", "不要大幅", "不大幅"), "avoid large-amplitude body motion"),
+        (("快速挥手", "不要挥手", "避免挥手"), "do not wave or move the hands rapidly"),
+        (("复杂手指", "手指动作"), "avoid finger articulation and keep fingers together"),
+        (("仅头肩", "只做头肩"), "limit motion to the head, shoulders, and upper arms"),
+        (("自然眨眼", "眨眼"), "blink naturally at a calm rate"),
+    )
+    controls = []
+    for keywords, instruction in rules:
+        if any(keyword in text for keyword in keywords) and instruction not in controls:
+            controls.append(instruction)
+    return "; ".join(controls)
+
+
+def select_motion_reference(spec: dict, forward_video: Path, work_dir: Path) -> Path:
+    ffmpeg = Path(spec["ffmpegPath"])
+    reference_image = work_dir / "echomimic_reference.jpg"
+    source_duration = max(0.1, get_media_duration(ffmpeg, forward_video))
+    requested_time = float(spec.get("motionReferenceTime", -1))
+    if requested_time >= 0:
+        selected_time = min(requested_time, max(0.0, source_duration - 0.05))
+        run([
+            str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error",
+            "-ss", f"{selected_time:.3f}", "-i", str(forward_video),
+            "-frames:v", "1", "-q:v", "2", str(reference_image),
+        ])
+        progress("ai_body_motion", 65, f"已使用指定的 {selected_time:.1f} 秒动作参考帧")
+        return reference_image
+
+    digital_human_root = Path(spec["digitalHumanRoot"])
+    selector = Path(__file__).resolve().parent / "select_avatar_reference.py"
+    muse_python = digital_human_root / ".venv-musetalk" / "Scripts" / "python.exe"
+    musetalk_root = digital_human_root / "engines" / "MuseTalk"
+    if selector.exists() and muse_python.exists():
+        try:
+            completed = run([
+                str(muse_python), str(selector), "--video", str(forward_video),
+                "--output", str(reference_image), "--samples", "18",
+                "--musetalk-root", str(musetalk_root),
+            ])
+            payload = json.loads((completed.stdout or "{}").strip().splitlines()[-1])
+            selected_time = float(payload.get("selectedTime", 0))
+            progress("ai_body_motion", 65, f"已自动选择 {selected_time:.1f} 秒的清晰稳定动作参考帧")
+            return reference_image
+        except Exception as exc:
+            print(f"[参考帧自动选择回退] {exc}", file=sys.stderr, flush=True)
+
+    # Portable fallback for installations where the MuseTalk OpenCV runtime is
+    # not ready yet. Avoid the first second, which often contains a strong
+    # opening expression or camera settling motion.
+    selected_time = min(max(1.2, source_duration * 0.45), max(0.0, source_duration - 0.1))
+    run([
+        str(ffmpeg), "-y", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{selected_time:.3f}", "-i", str(forward_video),
+        "-frames:v", "1", "-q:v", "2", str(reference_image),
+    ])
+    progress("ai_body_motion", 65, f"已选择 {selected_time:.1f} 秒动作参考帧")
+    return reference_image
+
+
 def prepare_reference(spec: dict, work_dir: Path) -> tuple[Path, Path]:
     ffmpeg = Path(spec["ffmpegPath"])
     source = Path(spec["referenceVideo"])
@@ -342,6 +432,32 @@ def synthesize_voice(spec: dict, reference_audio: Path, work_dir: Path) -> Path:
                 "请调整文案长度后重试。"
             )
         filters.append(build_atempo(factor))
+    else:
+        estimated_duration, english_words, chinese_chars = estimate_natural_speech_duration(spec.get("scriptText", ""))
+        natural_factor = 1.0
+        if estimated_duration >= 3.0 and source_duration < estimated_duration * 0.97:
+            natural_factor = max(0.75, min(1.0, source_duration / estimated_duration))
+            if natural_factor < 0.985:
+                filters.append(build_atempo(natural_factor))
+        expected_duration = source_duration / natural_factor
+        report = {
+            "rawDuration": round(source_duration, 3),
+            "finalDuration": round(expected_duration, 3),
+            "atempo": round(natural_factor, 6),
+            "englishWords": english_words,
+            "chineseCharacters": chinese_chars,
+            "englishWpm": round(english_words / expected_duration * 60.0, 2) if english_words else 0,
+            "chineseCpm": round(chinese_chars / expected_duration * 60.0, 2) if chinese_chars else 0,
+        }
+        (work_dir / "voice_speed_report.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        if natural_factor < 0.985:
+            progress(
+                "voice",
+                60,
+                f"检测到配音过快，已从 {source_duration:.1f} 秒自然放缓到约 {expected_duration:.1f} 秒",
+            )
     filters.append("loudnorm=I=-16:TP=-1.5:LRA=7")
     if fixed_duration:
         filters.append(f"apad=pad_dur={target_duration:.3f}")
@@ -404,39 +520,67 @@ def generate_ai_body_motion(
         "subtle": {
             "steps": 8,
             "audio_scale": 0.88,
-            "description": "subtle restrained presenter gestures, calm shoulders, small natural hand movements",
+            "description": "subtle restrained presenter motion, calm shoulders, and small natural head movement",
         },
         "natural": {
             "steps": 12,
             "audio_scale": 1.0,
-            "description": "natural explanatory gestures, relaxed shoulders, occasional clear hand and arm movement",
+            "description": "natural explanatory motion, relaxed shoulders, and occasional clear upper-arm emphasis",
         },
         "expressive": {
             "steps": 16,
             "audio_scale": 1.12,
-            "description": "expressive confident presentation gestures, visible but realistic arm and hand movement",
+            "description": "expressive confident presentation motion with smooth but realistic arm movement",
         },
     }
     profile = intensity_profiles.get(intensity, intensity_profiles["natural"])
     if spec.get("qualityPreset") == "fast":
         profile = {**profile, "steps": 8}
 
-    reference_image = work_dir / "echomimic_reference.jpg"
-    run([
-        str(spec["ffmpegPath"]), "-y", "-hide_banner", "-loglevel", "error",
-        "-ss", "0.500", "-i", str(forward_video), "-frames:v", "1", "-q:v", "2",
-        str(reference_image),
-    ])
+    reference_image = select_motion_reference(spec, forward_video, work_dir)
 
+    motion_style = str(spec.get("motionStyle", "presenter"))
+    style_profiles = {
+        "presenter": "calm professional presenter motion, controlled pacing, one gesture at a time",
+        "product": "friendly product presenter motion, modest forward interest, clear but measured emphasis",
+        "restrained": "restrained business presentation, minimal symmetrical shoulder and upper-arm motion",
+        "expressive": "confident expressive presentation with smooth medium-amplitude upper-body accents",
+        "head_shoulders": "head-and-shoulders presentation only, subtle nods and relaxed shoulder movement",
+    }
+    hand_safety = str(spec.get("handSafety", "safe"))
+    hand_profiles = {
+        "safe": (
+            "keep hands close to or below the lower frame edge; if a hand becomes visible, use only one simple "
+            "open-palm pose with fingers together and no finger articulation"
+        ),
+        "hidden": "keep both hands and all fingers outside the frame; motion is limited to head, shoulders, and upper arms",
+        "simple": (
+            "allow at most one visible hand at a time, moving slowly in one simple open-palm gesture; "
+            "keep fingers together and still"
+        ),
+    }
     default_prompt = (
-        "A realistic woman is speaking directly to the camera with steady eye contact, natural blinking, "
-        f"{profile['description']}, stable identity, stable body proportions, detailed hands, cinematic realism."
+        "A realistic adult presenter speaks directly to the camera, starting from a relaxed front-facing posture, "
+        "with steady eye contact, natural blinking, a calm pleasant expression, and level relaxed shoulders. "
+        f"Use {profile['description']}; {style_profiles.get(motion_style, style_profiles['presenter'])}; "
+        f"{hand_profiles.get(hand_safety, hand_profiles['safe'])}. Motion follows the speech rhythm with smooth "
+        "acceleration, brief emphasis holds, and a gentle return to the starting pose. Preserve the exact same "
+        "person, face shape, eye size, age, hairstyle, clothing, camera, background, and body proportions."
     )
     custom_prompt = str(spec.get("motionPrompt", "")).strip()
-    prompt_text = f"{default_prompt} {custom_prompt}".strip()
+    translated_prompt = translate_motion_instructions(custom_prompt)
+    prompt_text = " ".join(part for part in (default_prompt, custom_prompt, translated_prompt) if part).strip()
+    hand_negative = (
+        "visible hands, visible fingers, emerging hands, "
+        if hand_safety == "hidden"
+        else "complex finger motion, emerging hands, "
+    )
     negative_prompt = (
-        "Frozen body, static shoulders, no arm movement, bad anatomy, deformed body, identity drift, "
-        "twisted hands, fused fingers, extra fingers, missing arms, jitter, flicker, camera shake, blur."
+        "Frozen body, static shoulders, bad anatomy, deformed body, identity drift, face drift, changing age, "
+        "changing face shape, enlarged eyes, upward eye roll, crossed eyes, fixed angry expression, exaggerated "
+        "eyebrow motion, twisted arms, missing arms, " + hand_negative +
+        "twisted hands, fused fingers, extra fingers, missing fingers, hand morphing, rapid waving, jitter, flicker, "
+        "pose jump, camera shake, zoom, blur."
     )
     resolution = int(spec.get("motionResolution", 512))
     resolution = 576 if resolution == 576 else 512
@@ -466,6 +610,7 @@ def generate_ai_body_motion(
         "--sampler_name", "Flow_Unipc",
         "--video_length", str(video_length),
         "--partial_video_length", str(partial_length),
+        "--chunk_overlap_frames", "8",
         "--guidance_scale", "5.0",
         "--audio_guidance_scale", "2.6",
         "--audio_scale", str(profile["audio_scale"]),
