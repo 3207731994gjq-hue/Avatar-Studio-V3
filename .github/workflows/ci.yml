@@ -14,5 +14,5 @@ jobs:
         run: |
           node --check avatar-server.js
           node --check digital-human.js
-          python -m py_compile voice-studio/digital_human_pipeline.py voice-studio/download_musetalk_models.py voice-studio/download_echomimic_models.py overrides/EchoMimicV3/infer_flash.py
+          python -m py_compile voice-studio/digital_human_pipeline.py voice-studio/wangp_avatar_worker.py voice-studio/download_longcat_models.py voice-studio/download_musetalk_models.py voice-studio/download_echomimic_models.py overrides/EchoMimicV3/infer_flash.py
           ./scripts/build-release.ps1

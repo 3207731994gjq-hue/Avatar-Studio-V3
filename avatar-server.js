@@ -18,6 +18,9 @@ const f5Python = path.join(digitalHumanRoot, ".venv-f5", "Scripts", "python.exe"
 const legacyPython = path.join(digitalHumanRoot, ".venv", "Scripts", "python.exe");
 const museTalkPython = path.join(digitalHumanRoot, ".venv-musetalk", "Scripts", "python.exe");
 const echoPython = path.join(digitalHumanRoot, ".venv-echomimic-v3", "Scripts", "python.exe");
+const wanGpRoot = path.join(digitalHumanRoot, "engines", "Wan2GP");
+const wanGpPython = path.join(wanGpRoot, "env_venv", "Scripts", "python.exe");
+const wanGpWorker = path.join(appRoot, "voice-studio", "wangp_avatar_worker.py");
 const f5SitePackages = path.join(digitalHumanRoot, ".venv-f5", "Lib", "site-packages");
 const ffmpegPath = firstExisting([
   path.join(appRoot, "ffmpeg.exe"),
@@ -122,9 +125,17 @@ function executableAvailable(candidate) {
 function readStudioVersion() {
   try {
     const value = JSON.parse(fs.readFileSync(path.join(appRoot, "version.json"), "utf8")).version;
-    return String(value || "3.1.0");
+    return String(value || "3.2.0");
   } catch (_) {
-    return "3.1.0";
+    return "3.2.0";
+  }
+}
+
+function fileAtLeast(file, minimum = 1) {
+  try {
+    return !fs.existsSync(`${file}.aria2`) && fs.statSync(file).size >= minimum;
+  } catch (_) {
+    return false;
   }
 }
 
@@ -186,13 +197,23 @@ async function handleStatus(response) {
     [path.join(echoModels, "chinese-wav2vec2-base", "preprocessor_config.json"), 100],
     [path.join(echoModels, "chinese-wav2vec2-base", "pytorch_model.bin"), 350_000_000],
   ];
-  const bodyMotionReady = requiredEchoFiles.every(([file, minimum]) => {
-    try {
-      return !fs.existsSync(`${file}.aria2`) && fs.statSync(file).size >= minimum;
-    } catch (_) {
-      return false;
-    }
-  });
+  const bodyMotionReady = requiredEchoFiles.every(([file, minimum]) => fileAtLeast(file, minimum));
+  const proEnvironmentReady = [
+    wanGpPython,
+    path.join(wanGpRoot, "wgp.py"),
+    path.join(wanGpRoot, "shared", "api.py"),
+    path.join(wanGpRoot, "wgp_config.json"),
+    wanGpWorker,
+  ].every((file) => fileAtLeast(file));
+  const requiredProFiles = [
+    [path.join(wanGpRoot, "ckpts", "longcat_avatar_v1_5_quanto_bf16_int8.safetensors"), 14_000_000_000],
+    [path.join(wanGpRoot, "loras", "longcat_avatar_v1_5", "dmd_lora.safetensors"), 2_000_000_000],
+    [path.join(wanGpRoot, "ckpts", "umt5-xxl", "models_t5_umt5-xxl-enc-quanto_int8.safetensors"), 1_000_000_000],
+    [path.join(wanGpRoot, "ckpts", "whisper-large-v3", "model.safetensors"), 1_000_000_000],
+    [path.join(wanGpRoot, "ckpts", "Wan2.1_VAE_bf16.safetensors"), 100_000_000],
+  ];
+  const proModelReady = requiredProFiles.every(([file, minimum]) => fileAtLeast(file, minimum));
+  const proReady = proEnvironmentReady && proModelReady;
   const lipSyncReady = fs.existsSync(path.join(museRoot, "scripts", "inference.py"))
     && fs.existsSync(path.join(museRoot, "models", "musetalkV15", "unet.pth"))
     && fs.existsSync(museTalkPython);
@@ -208,6 +229,10 @@ async function handleStatus(response) {
     cuda: false,
     gpuName: "",
     lipSyncEngine: lipSyncReady ? "MuseTalk" : "",
+    proReady,
+    proEnvironmentReady,
+    proModelReady,
+    proMotionEngine: proReady ? "LongCat Avatar 1.5 · 13.6B INT8" : "",
     bodyMotionReady,
     bodyMotionEngine: bodyMotionReady ? "EchoMimicV3 Flash" : "",
     voiceEngine: f5Ready ? "F5-TTS v1 Base" : "",
@@ -219,6 +244,9 @@ async function handleStatus(response) {
       sidecarSubtitles: true,
       studioExport: true,
       semanticBodyMotion: true,
+      proSemanticBodyMotion: true,
+      nativeProLipSync: true,
+      slidingWindowAvatar: true,
       motionPrompt: true,
       motionIntensity: true,
       motionStyle: true,
@@ -295,11 +323,15 @@ async function handleStart(request, response) {
     referenceText,
     scriptText,
     outputName: String(body.outputName || "AvatarStudio数字人").trim(),
-    motionEngine: body.motionEngine === "ai_body" ? "ai_body" : "source",
+    motionEngine: ["longcat_pro", "ai_body"].includes(body.motionEngine) ? body.motionEngine : "source",
     motionIntensity: ["subtle", "natural", "expressive"].includes(body.motionIntensity) ? body.motionIntensity : "natural",
     motionStyle: ["presenter", "product", "restrained", "expressive", "head_shoulders"].includes(body.motionStyle) ? body.motionStyle : "presenter",
     handSafety: ["safe", "hidden", "simple"].includes(body.handSafety) ? body.handSafety : "safe",
     motionResolution: [512, 576].includes(Number(body.motionResolution)) ? Number(body.motionResolution) : 512,
+    proResolution: ["480x832", "416x736", "384x672", "832x480", "736x416", "672x384"].includes(String(body.proResolution))
+      ? String(body.proResolution)
+      : "480x832",
+    proLipSync: body.proLipSync === "musetalk" ? "musetalk" : "native",
     motionReferenceTime: clamp(Number.isFinite(Number(body.motionReferenceTime)) ? Number(body.motionReferenceTime) : -1, -1, 15),
     motionSeed: clamp(Number(body.motionSeed) || 43, 0, 2_147_483_647),
     motionPrompt: String(body.motionPrompt || "").trim().slice(0, 1200),

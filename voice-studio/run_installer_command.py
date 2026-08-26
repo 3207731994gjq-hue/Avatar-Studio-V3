@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--log", required=True)
+    parser.add_argument("--cwd", default="")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = list(args.command)
@@ -26,8 +28,13 @@ def main() -> int:
     with log_path.open("w", encoding="utf-8", errors="replace") as log:
         log.write("COMMAND: " + " ".join(command) + "\n\n")
         log.flush()
+        child_env = os.environ.copy()
+        child_env.setdefault("PYTHONUTF8", "1")
+        child_env.setdefault("PYTHONIOENCODING", "utf-8")
         process = subprocess.Popen(
             command,
+            cwd=args.cwd or None,
+            env=child_env,
             stdout=log,
             stderr=subprocess.STDOUT,
             text=True,

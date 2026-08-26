@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Avatar Studio V3 · AI肢体数字人</title>
-  <link rel="stylesheet" href="./digital-human.css?v=3.1.0">
+  <link rel="stylesheet" href="./digital-human.css?v=3.2.0">
 </head>
 <body>
   <main class="studio-shell">
@@ -12,9 +12,9 @@
       <div>
         <p class="eyebrow">LOCAL AVATAR STUDIO V3</p>
         <h1>Avatar Studio V3</h1>
-        <p class="hero-copy">EchoMimicV3 Flash 声音驱动头肩、手臂与上半身，再用 MuseTalk 1.5 精修口型，一次交付完整数字人视频。</p>
+        <p class="hero-copy">LongCat Avatar 1.5 Pro 用 13.6B 本地模型生成表情、口型与可描述的肢体动作；EchoMimicV3 保留为快速模式。</p>
         <div class="capability-strip" aria-label="核心能力">
-          <span>F5‑TTS 音色克隆</span><span>EchoMimicV3 半身动作</span><span>MuseTalk 1.5 口型</span><span>Studio 高质量</span><span>中英双语</span>
+          <span>LongCat Avatar 1.5 Pro</span><span>文字控制肢体动作</span><span>F5‑TTS 音色克隆</span><span>长视频滑窗</span><span>全程本地</span>
         </div>
       </div>
       <div class="privacy-badge" aria-label="本地隐私保护">
@@ -38,7 +38,11 @@
       </article>
       <article class="status-card motion-status-card">
         <span class="status-dot" id="motionDot"></span>
-        <div><strong>AI肢体动作</strong><small id="motionStatus">检测中</small></div>
+        <div><strong>快速动作</strong><small id="motionStatus">检测中</small></div>
+      </article>
+      <article class="status-card pro-status-card">
+        <span class="status-dot" id="proDot"></span>
+        <div><strong>Pro 数字人</strong><small id="proStatus">检测中</small></div>
       </article>
       <article class="status-card">
         <span class="status-dot" id="gpuDot"></span>
@@ -101,14 +105,15 @@
         <section class="panel">
           <div class="panel-head">
             <span class="step-number">03</span>
-            <div><h2>生成设置</h2><p>推荐 AI 半身动作：从参考人物生成新的头肩、手臂和手势；稳定口型模式保留原视频动作。</p></div>
+            <div><h2>生成设置</h2><p>Pro 模式追求脸部、身体与动作连续性；快速模式适合预览；稳定口型模式保留原视频动作。</p></div>
           </div>
 
           <div class="two-column">
             <label class="field-block">
               <span>动作引擎</span>
               <select id="motionEngine">
-                <option value="ai_body" selected>AI半身动作 · EchoMimicV3（推荐）</option>
+                <option value="longcat_pro" selected>Pro 高质量 · LongCat Avatar 1.5（推荐，较慢）</option>
+                <option value="ai_body">快速本地 · EchoMimicV3 Flash</option>
                 <option value="source">稳定口型 · 保留参考动作</option>
               </select>
             </label>
@@ -123,9 +128,32 @@
           </div>
 
           <div class="ai-motion-options" id="aiMotionOptions">
-            <div class="feature-callout">
-              <strong>动作描述会真正参与生成</strong>
-              <span>系统会把中文动作要求转换为模型控制词，并自动选择清晰表情帧、稳定人物身份、柔化动作分块接缝。</span>
+            <div class="feature-callout" id="motionEngineNotice">
+              <strong>动作描述会真正参与每次生成</strong>
+              <span>Pro 模式由 WanGP / LongCat Video Avatar 1.5 驱动，音频、人物图和动作文字共同控制身体、头部、表情与口型；长视频使用重叠滑窗保持连续。</span>
+            </div>
+            <div class="pro-motion-options" id="proMotionOptions">
+              <div class="two-column">
+                <label class="field-block">
+                  <span>Pro 生成分辨率</span>
+                  <select id="proResolution">
+                    <option value="480x832" selected>竖屏 480×832 · 质量平衡（推荐）</option>
+                    <option value="416x736">竖屏 416×736 · 12GB 更稳</option>
+                    <option value="384x672">竖屏 384×672 · 低显存保底</option>
+                    <option value="832x480">横屏 832×480 · 质量平衡</option>
+                    <option value="736x416">横屏 736×416 · 12GB 更稳</option>
+                    <option value="672x384">横屏 672×384 · 低显存保底</option>
+                  </select>
+                </label>
+                <label class="field-block">
+                  <span>Pro 口型策略</span>
+                  <select id="proLipSync">
+                    <option value="native" selected>LongCat 原生口型 · 保留脸部细节（推荐）</option>
+                    <option value="musetalk">MuseTalk 二次精修 · 口型不准时使用</option>
+                  </select>
+                </label>
+              </div>
+              <p class="pro-runtime-note">Pro 使用 8 步蒸馏和身份锚点；每约 3.7 秒为一个生成窗，长视频会明显慢于快速模式。Powered by WanGP / LongCat Video Avatar 1.5。</p>
             </div>
             <div class="two-column">
               <label class="field-block">
@@ -148,7 +176,7 @@
               </label>
             </div>
             <div class="two-column">
-              <label class="field-block">
+              <label class="field-block" id="echoResolutionField">
                 <span>AI 动作清晰度</span>
                 <select id="motionResolution">
                   <option value="512" selected>兼容 512 · RTX 3060 推荐</option>
@@ -163,8 +191,8 @@
             </div>
             <label class="field-block">
               <span>肢体动作运动方式描述（可选）</span>
-              <textarea id="motionPrompt" rows="5" maxlength="1200" placeholder="例如：保持正面站立并看镜头，肩膀放松；普通句子只轻微点头；讲到重点时右前臂缓慢抬到胸口，做一次克制的开放手势；句末停顿后回到自然姿势；全程避免大幅转身和快速挥手。"></textarea>
-              <span class="field-meta"><small>建议按“起始姿势 → 普通句 → 重点句 → 句末复位 → 禁止动作”描述。</small><small id="motionPromptCount">0 / 1200</small></span>
+              <textarea id="motionPrompt" rows="6" maxlength="1200" placeholder="例如：起始时正面站立、双肩放松并看镜头；普通句只轻微点头和自然呼吸；讲到重点时右前臂用 1 秒缓慢抬到胸口，做一次克制的开放手势并停留半秒；随后用 1 秒平稳放下并回到居中姿势；全程不要转身、连续挥手或做复杂手指动作。"></textarea>
+              <span class="field-meta"><small>建议按“起始姿势 → 普通句 → 重点句 → 句末复位 → 禁止动作”描述；生成式视频会尽量遵循，但不是逐帧骨骼时间轴。</small><small id="motionPromptCount">0 / 1200</small></span>
             </label>
             <div class="motion-examples" aria-label="动作描述示例">
               <button type="button" data-motion-example="保持正面站立并直视镜头，肩膀放松；说话时轻微点头，重点词处右前臂缓慢抬起做一次小幅开放手势；句末停顿并回到自然姿势；避免转身、耸肩和快速挥手。">填入主播讲解示例</button>
@@ -282,6 +310,6 @@
     </section>
   </main>
 
-  <script src="./digital-human.js?v=3.1.0"></script>
+  <script src="./digital-human.js?v=3.2.0"></script>
 </body>
 </html>

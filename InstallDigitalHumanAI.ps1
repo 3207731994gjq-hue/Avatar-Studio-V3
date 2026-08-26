@@ -12,6 +12,8 @@ $studio = Join-Path $resolvedDataRoot "voice-studio"
 $runtimeRoot = Join-Path $studio "runtime"
 $pythonRoot = Join-Path $runtimeRoot "python310"
 $pythonExe = Join-Path $pythonRoot "python.exe"
+$wanBootstrapRoot = Join-Path $runtimeRoot "python311"
+$wanBootstrapPython = Join-Path $wanBootstrapRoot "python.exe"
 $bundledSetuptools = Join-Path $pythonRoot "Lib\ensurepip\_bundled\setuptools-65.5.0-py3-none-any.whl"
 $f5Venv = Join-Path $studio ".venv-f5"
 $f5Python = Join-Path $f5Venv "Scripts\python.exe"
@@ -22,6 +24,8 @@ $echoPython = Join-Path $echoVenv "Scripts\python.exe"
 $engineRoot = Join-Path $studio "engines"
 $museRoot = Join-Path $engineRoot "MuseTalk"
 $echoRoot = Join-Path $engineRoot "EchoMimicV3"
+$wanRoot = Join-Path $engineRoot "Wan2GP"
+$wanPython = Join-Path $wanRoot "env_venv\Scripts\python.exe"
 $echoOverrideRoot = Join-Path $root "overrides\EchoMimicV3"
 $echoModelRoot = Join-Path $studio "models\echomimic-v3"
 $downloadRoot = Join-Path $studio "downloads"
@@ -34,11 +38,18 @@ New-Item -ItemType Directory -Force -Path $runtimeRoot, $engineRoot, $downloadRo
 function Run-Checked {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $true)][string[]]$ArgumentList
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [string]$WorkingDirectory = ""
     )
     Write-Host ""
     Write-Host ("RUN: " + $FilePath + " " + ($ArgumentList -join " ")) -ForegroundColor Cyan
-    & $pythonExe $commandRunner --log $commandLog -- $FilePath @ArgumentList
+    $runnerArguments = @("--log", $commandLog)
+    if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
+        $runnerArguments += @("--cwd", $WorkingDirectory)
+    }
+    $runnerArguments += @("--", $FilePath)
+    $runnerArguments += $ArgumentList
+    & $pythonExe $commandRunner @runnerArguments
     $commandExitCode = $LASTEXITCODE
     if (Test-Path -LiteralPath $commandLog) {
         Get-Content -LiteralPath $commandLog -Tail 35
@@ -113,8 +124,8 @@ function Install-GitHubSource {
 Start-Transcript -Path $logPath -Append | Out-Null
 try {
     Write-Host "Seedance Digital Human AI Components Installer" -ForegroundColor Green
-    Write-Host "This installs local Python, F5-TTS, MuseTalk, EchoMimicV3 Flash and model weights."
-    Write-Host "The complete AI download is about 35 GB and can take a long time. Existing files are reused."
+    Write-Host "This installs local Python, F5-TTS, MuseTalk, EchoMimicV3 Flash, WanGP and LongCat Avatar 1.5 Pro."
+    Write-Host "The complete AI download is large and can take a long time. Existing and partial files are reused."
 
     if (-not (Test-Path -LiteralPath $pythonExe)) {
         $pythonInstaller = Join-Path $downloadRoot "python-3.10.11-amd64.exe"
@@ -128,6 +139,21 @@ try {
         $process = Start-Process -FilePath $pythonInstaller -ArgumentList $installArguments -Wait -PassThru
         if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $pythonExe)) {
             throw "Python 3.10 installation failed with exit code $($process.ExitCode)."
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $wanBootstrapPython)) {
+        $wanPythonInstaller = Join-Path $downloadRoot "python-3.11.9-amd64.exe"
+        if (-not (Test-Path -LiteralPath $wanPythonInstaller)) {
+            Write-Host "Downloading Python 3.11.9 for the Pro avatar engine..." -ForegroundColor Yellow
+            Invoke-WebRequest -UseBasicParsing `
+                -Uri "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe" `
+                -OutFile $wanPythonInstaller
+        }
+        $wanInstallArguments = "/quiet InstallAllUsers=0 Include_pip=1 Include_launcher=0 Include_test=0 PrependPath=0 Shortcuts=0 TargetDir=`"$wanBootstrapRoot`""
+        $wanInstallProcess = Start-Process -FilePath $wanPythonInstaller -ArgumentList $wanInstallArguments -Wait -PassThru
+        if ($wanInstallProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $wanBootstrapPython)) {
+            throw "Python 3.11 installation for WanGP failed with exit code $($wanInstallProcess.ExitCode)."
         }
     }
 
@@ -264,6 +290,39 @@ try {
         "--retries", "20", "--timeout", "60", "--resume-retries", "20"
     )
 
+    Write-Host ""
+    Write-Host "Preparing WanGP / LongCat Avatar 1.5 Pro..." -ForegroundColor Green
+    Install-GitHubSource `
+        -Repository "DeepBeepMeep/Wan2GP" `
+        -Branch "main" `
+        -TargetPath $wanRoot `
+        -ReadyFile "wgp.py" `
+        -ArchiveName "Wan2GP-main.zip"
+
+    $wanReady = (Test-Path -LiteralPath (Join-Path $wanRoot "wgp_config.json")) -and `
+        (Test-PythonReady -PythonPath $wanPython -CheckCode "import torch; assert torch.cuda.is_available(); import huggingface_hub")
+    if (-not $wanReady) {
+        Run-Checked -FilePath $wanBootstrapPython `
+            -ArgumentList @("setup.py", "install", "--env", "venv", "--auto") `
+            -WorkingDirectory $wanRoot
+    }
+    else {
+        Write-Host "WanGP CUDA environment is already installed; skipping dependency downloads." -ForegroundColor Green
+    }
+
+    $longcatDownloader = Join-Path $studio "download_longcat_models.py"
+    if (-not (Test-Path -LiteralPath $longcatDownloader)) {
+        throw "LongCat model downloader is missing: $longcatDownloader"
+    }
+    $env:HF_HUB_DISABLE_XET = "1"
+    $env:HF_HUB_DOWNLOAD_TIMEOUT = "180"
+    $env:HF_HUB_ETAG_TIMEOUT = "30"
+    Run-Checked -FilePath $wanPython -ArgumentList @($longcatDownloader, "--wangp-root", $wanRoot)
+    Run-Checked -FilePath $wanPython -ArgumentList @(
+        "-c",
+        "from pathlib import Path; import torch; root=Path(r'$wanRoot'); required={'ckpts/longcat_avatar_v1_5_quanto_bf16_int8.safetensors':14000000000,'loras/longcat_avatar_v1_5/dmd_lora.safetensors':2000000000,'ckpts/umt5-xxl/models_t5_umt5-xxl-enc-quanto_int8.safetensors':1000000000,'ckpts/whisper-large-v3/model.safetensors':1000000000,'ckpts/Wan2.1_VAE_bf16.safetensors':100000000}; bad=[p for p,n in required.items() if not (root/p).is_file() or (root/p).stat().st_size<n]; assert not bad, 'Missing/incomplete: '+', '.join(bad); assert torch.cuda.is_available(); print('LongCat Avatar 1.5 Pro core models OK'); print('GPU:',torch.cuda.get_device_name(0))"
+    )
+
     $echoDownloader = Join-Path $studio "download_echomimic_models.py"
     if (-not (Test-Path -LiteralPath $echoDownloader)) {
         throw "EchoMimicV3 model downloader is missing: $echoDownloader"
@@ -283,7 +342,7 @@ try {
     Write-Host "Restart Digital Human Studio so it can detect the new environments."
     if (-not $NonInteractive) {
         [System.Windows.Forms.MessageBox]::Show(
-            "F5-TTS, MuseTalk and EchoMimicV3 Flash were installed. Restart Avatar Studio V3.",
+            "F5-TTS, MuseTalk, EchoMimicV3 and LongCat Avatar 1.5 Pro were installed. Restart Avatar Studio V3.",
             "Avatar Studio V3"
         ) | Out-Null
     }

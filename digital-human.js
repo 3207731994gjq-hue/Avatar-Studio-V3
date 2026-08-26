@@ -7,6 +7,8 @@ const elements = {
   lipStatus: document.querySelector("#lipStatus"),
   motionDot: document.querySelector("#motionDot"),
   motionStatus: document.querySelector("#motionStatus"),
+  proDot: document.querySelector("#proDot"),
+  proStatus: document.querySelector("#proStatus"),
   gpuDot: document.querySelector("#gpuDot"),
   gpuStatus: document.querySelector("#gpuStatus"),
   referenceVideo: document.querySelector("#referenceVideo"),
@@ -25,6 +27,11 @@ const elements = {
   motionStyle: document.querySelector("#motionStyle"),
   handSafety: document.querySelector("#handSafety"),
   motionResolution: document.querySelector("#motionResolution"),
+  proResolution: document.querySelector("#proResolution"),
+  proLipSync: document.querySelector("#proLipSync"),
+  proMotionOptions: document.querySelector("#proMotionOptions"),
+  echoResolutionField: document.querySelector("#echoResolutionField"),
+  motionEngineNotice: document.querySelector("#motionEngineNotice"),
   motionReferenceTime: document.querySelector("#motionReferenceTime"),
   motionSeed: document.querySelector("#motionSeed"),
   motionPrompt: document.querySelector("#motionPrompt"),
@@ -98,7 +105,7 @@ if (window.location.protocol === "file:") {
 }
 
 function showLocalFileLaunchError() {
-  [elements.previewDot, elements.voiceDot, elements.lipDot, elements.motionDot, elements.gpuDot].forEach((dot) => {
+  [elements.previewDot, elements.voiceDot, elements.lipDot, elements.motionDot, elements.proDot, elements.gpuDot].forEach((dot) => {
     dot.classList.remove("ready");
     dot.classList.add("warn");
   });
@@ -106,6 +113,7 @@ function showLocalFileLaunchError() {
   elements.voiceStatus.textContent = "无法连接后台";
   elements.lipStatus.textContent = "无法连接后台";
   elements.motionStatus.textContent = "无法连接后台";
+  elements.proStatus.textContent = "无法连接后台";
   elements.gpuStatus.textContent = "无法连接后台";
   elements.readinessNotice.textContent = "不能直接打开digital-human.html。请关闭本页，双击“数字人工具.cmd”，再从http://127.0.0.1:8003打开。";
   elements.previewButton.disabled = true;
@@ -134,13 +142,24 @@ async function loadStatus() {
     setStatus(elements.voiceDot, elements.voiceStatus, status.f5Tts, status.voiceEngine || (status.f5Tts ? "F5-TTS已就绪" : "F5-TTS未安装"));
     setStatus(elements.lipDot, elements.lipStatus, Boolean(status.lipSyncEngine), status.lipSyncEngine ? `${status.lipSyncEngine} 1.5` : "未安装");
     setStatus(elements.motionDot, elements.motionStatus, status.bodyMotionReady, status.bodyMotionReady ? (status.bodyMotionEngine || "EchoMimicV3 Flash") : "模型未就绪");
+    setStatus(
+      elements.proDot,
+      elements.proStatus,
+      status.proReady,
+      status.proReady
+        ? (status.proMotionEngine || "LongCat Avatar 1.5")
+        : (status.proEnvironmentReady ? "13.6B 模型下载中/未完整" : "WanGP Pro 未安装")
+    );
     setStatus(elements.gpuDot, elements.gpuStatus, status.cuda, status.cuda ? status.gpuName : (status.torch ? "CUDA不可用" : "PyTorch未安装"));
     updateMotionEngine();
-    elements.readinessNotice.classList.toggle("ready", status.fullReady);
-    elements.readinessNotice.textContent = status.fullReady
-      ? `Avatar Studio ${status.studioVersion || "3.0"} 已就绪：${status.voiceEngine || "F5-TTS"} + ${status.bodyMotionReady ? (status.bodyMotionEngine || "EchoMimicV3 Flash") : "稳定参考动作"} + ${status.lipSyncEngine || "MuseTalk"} + ${status.gpuName}。`
+    const allReady = status.fullReady && status.proReady;
+    elements.readinessNotice.classList.toggle("ready", allReady);
+    elements.readinessNotice.textContent = allReady
+      ? `Avatar Studio ${status.studioVersion || "3.2"} Pro 已就绪：${status.voiceEngine || "F5-TTS"} + ${status.proMotionEngine || "LongCat Avatar 1.5"} + 原生口型 / ${status.lipSyncEngine || "MuseTalk"} + ${status.gpuName}。`
+      : status.fullReady && status.proEnvironmentReady
+        ? "基础数字人已就绪；LongCat Avatar 1.5 Pro 的大模型权重仍在下载或尚未完整，快速模式和稳定口型模式可以继续使用。"
       : `完整环境尚未就绪。${status.runtimeMessage || "请检查F5-TTS、CUDA和MuseTalk。"}`;
-    elements.installAiButton.disabled = status.fullReady;
+    elements.installAiButton.disabled = allReady;
   } catch (error) {
     elements.readinessNotice.textContent = error.message;
   }
@@ -148,7 +167,7 @@ async function loadStatus() {
 
 async function installAiComponents() {
   const confirmed = window.confirm(
-    "将打开可见的PowerShell安装窗口，下载F5-TTS、CUDA PyTorch、MuseTalk和模型权重。预计下载数GB并占用10～20GB磁盘。是否继续？"
+    "将打开可见的PowerShell安装窗口，安装 F5-TTS、MuseTalk、EchoMimicV3、WanGP 和 LongCat Avatar 1.5 模型。完整本地组件体积很大，但会复用已有文件且不会清理历史任务或成片。是否继续？"
   );
   if (!confirmed) return;
   elements.installAiButton.disabled = true;
@@ -222,16 +241,40 @@ function updateDurationMode() {
 }
 
 function updateMotionEngine() {
-  const aiBody = elements.motionEngine.value === "ai_body";
-  elements.aiMotionOptions.hidden = !aiBody;
-  elements.motionMode.disabled = aiBody;
-  elements.motionIntensity.disabled = !aiBody;
-  const bodyReady = !aiBody || Boolean(state.status?.bodyMotionReady);
+  const engine = elements.motionEngine.value;
+  const pro = engine === "longcat_pro";
+  const aiBody = engine === "ai_body";
+  const generatedMotion = pro || aiBody;
+  elements.aiMotionOptions.hidden = !generatedMotion;
+  elements.proMotionOptions.hidden = !pro;
+  elements.echoResolutionField.hidden = !aiBody;
+  elements.motionMode.disabled = generatedMotion;
+  elements.motionIntensity.disabled = !generatedMotion;
+  const bodyReady = selectedMotionEngineReady();
   elements.generateButton.disabled = !state.status?.fullReady || !bodyReady;
+  const noticeTitle = elements.motionEngineNotice.querySelector("strong");
+  const noticeText = elements.motionEngineNotice.querySelector("span");
+  if (pro) {
+    noticeTitle.textContent = "Pro 动作描述会直接参与生成";
+    noticeText.textContent = "WanGP / LongCat Video Avatar 1.5 会同时读取音频、人物图和动作文字，控制身体、头部、表情与原生口型，并用身份锚点和重叠滑窗保持连续。";
+  } else if (aiBody) {
+    noticeTitle.textContent = "快速模式支持动作描述";
+    noticeText.textContent = "EchoMimicV3 会把常见中文动作转换为控制词，适合快速预览；动作细节与物理稳定性低于 Pro 模式。";
+  }
   if (aiBody && state.status && !state.status.bodyMotionReady) {
     elements.motionStatus.textContent = "EchoMimicV3 模型未就绪";
   }
+  if (pro && state.status && !state.status.proReady) {
+    elements.proStatus.textContent = state.status.proEnvironmentReady ? "13.6B 模型下载中/未完整" : "WanGP Pro 未安装";
+  }
   saveForm();
+}
+
+function selectedMotionEngineReady() {
+  const engine = elements.motionEngine.value;
+  if (engine === "longcat_pro") return Boolean(state.status?.proReady);
+  if (engine === "ai_body") return Boolean(state.status?.bodyMotionReady);
+  return true;
 }
 
 function updateMotionPromptCount() {
@@ -254,6 +297,8 @@ function collectPayload(mode) {
     motionStyle: elements.motionStyle.value,
     handSafety: elements.handSafety.value,
     motionResolution: Number(elements.motionResolution.value) || 512,
+    proResolution: elements.proResolution.value,
+    proLipSync: elements.proLipSync.value,
     motionReferenceTime: Number.isFinite(Number(elements.motionReferenceTime.value)) ? Number(elements.motionReferenceTime.value) : -1,
     motionSeed: Number(elements.motionSeed.value) || 43,
     motionPrompt: elements.motionPrompt.value.trim(),
@@ -280,6 +325,10 @@ async function startJob(mode) {
   }
   if (mode === "full" && payload.motionEngine === "ai_body" && !state.status?.bodyMotionReady) {
     showMessage("AI半身动作模型尚未就绪，请刷新安装状态，或切换到稳定口型模式。", true);
+    return;
+  }
+  if (mode === "full" && payload.motionEngine === "longcat_pro" && !state.status?.proReady) {
+    showMessage("LongCat Avatar 1.5 Pro 权重仍在下载或尚未安装完整。可等待完成后刷新状态，或暂时切换到快速本地模式。", true);
     return;
   }
 
@@ -369,7 +418,7 @@ async function useResult(action) {
 
 function setBusy(busy) {
   elements.previewButton.disabled = busy || !state.status?.previewReady;
-  const bodyReady = elements.motionEngine.value !== "ai_body" || state.status?.bodyMotionReady;
+  const bodyReady = selectedMotionEngineReady();
   elements.generateButton.disabled = busy || !state.status?.fullReady || !bodyReady;
   elements.cancelButton.disabled = !busy;
   elements.chooseVideoButton.disabled = busy;
@@ -411,6 +460,8 @@ function saveForm() {
     motionStyle: elements.motionStyle.value,
     handSafety: elements.handSafety.value,
     motionResolution: elements.motionResolution.value,
+    proResolution: elements.proResolution.value,
+    proLipSync: elements.proLipSync.value,
     motionReferenceTime: elements.motionReferenceTime.value,
     motionSeed: elements.motionSeed.value,
     motionPrompt: elements.motionPrompt.value,
@@ -436,13 +487,15 @@ function restoreForm() {
       elements.motionMode.value = "natural";
       localStorage.setItem("digitalHumanMotionModeVersion", "2");
     }
-    if (localStorage.getItem("digitalHumanMotionEngineVersion") !== "3") {
-      elements.motionEngine.value = "ai_body";
-      localStorage.setItem("digitalHumanMotionEngineVersion", "3");
+    if (localStorage.getItem("digitalHumanMotionEngineVersion") !== "4") {
+      elements.motionEngine.value = "longcat_pro";
+      localStorage.setItem("digitalHumanMotionEngineVersion", "4");
     }
     if (!data.durationMode) elements.durationMode.value = "natural";
     if (!data.motionStyle) elements.motionStyle.value = "presenter";
     if (!data.handSafety) elements.handSafety.value = "safe";
+    if (!data.proResolution) elements.proResolution.value = "480x832";
+    if (!data.proLipSync) elements.proLipSync.value = "native";
     if (data.motionReferenceTime === undefined) elements.motionReferenceTime.value = "-1";
     updateMotionPromptCount();
   } catch (error) {

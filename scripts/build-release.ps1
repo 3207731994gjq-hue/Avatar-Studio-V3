@@ -37,13 +37,18 @@ $rootFiles = @(
 )
 foreach ($file in $rootFiles) { Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage -Force }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $stage "voice-studio"), (Join-Path $stage "overrides") | Out-Null
+New-Item -ItemType Directory -Force -Path `
+    (Join-Path $stage "voice-studio"), `
+    (Join-Path $stage "overrides\EchoMimicV3\config") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\digital_human_pipeline.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\select_avatar_reference.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\download_musetalk_models.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\download_echomimic_models.py") -Destination (Join-Path $stage "voice-studio") -Force
+Copy-Item -LiteralPath (Join-Path $root "voice-studio\download_longcat_models.py") -Destination (Join-Path $stage "voice-studio") -Force
+Copy-Item -LiteralPath (Join-Path $root "voice-studio\wangp_avatar_worker.py") -Destination (Join-Path $stage "voice-studio") -Force
 Copy-Item -LiteralPath (Join-Path $root "voice-studio\run_installer_command.py") -Destination (Join-Path $stage "voice-studio") -Force
-Copy-Item -LiteralPath (Join-Path $root "overrides\EchoMimicV3") -Destination (Join-Path $stage "overrides") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root "overrides\EchoMimicV3\infer_flash.py") -Destination (Join-Path $stage "overrides\EchoMimicV3") -Force
+Copy-Item -LiteralPath (Join-Path $root "overrides\EchoMimicV3\config\config.yaml") -Destination (Join-Path $stage "overrides\EchoMimicV3\config") -Force
 
 $zip = Join-Path $dist "Avatar-Studio-V3-win-x64.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

@@ -3,8 +3,8 @@
 
 Preview mode only needs FFmpeg. Full mode adds F5-TTS voice cloning and a
 supported lip-sync engine (MuseTalk preferred, Wav2Lip fallback). Avatar
-Studio V3 can additionally generate new audio-driven upper-body motion with
-EchoMimicV3 Flash before the final lip refinement.
+Studio V3 can generate new audio-driven upper-body motion with either
+LongCat Avatar 1.5 Pro or EchoMimicV3 Flash before final export.
 """
 
 from __future__ import annotations
@@ -135,6 +135,10 @@ def translate_motion_instructions(value: str) -> str:
     if not text:
         return ""
     rules = (
+        (("起始时", "开始时", "起始姿势"), "begin in the requested relaxed starting pose before speaking"),
+        (("普通句", "平常说话", "一般说话"), "during ordinary phrases use only subtle breathing and small speech-timed motion"),
+        (("重点句", "重点词", "讲到重点", "重点处"), "perform the requested emphasis gesture once at the emphasized phrase"),
+        (("句末", "结束时", "说完后"), "at the sentence ending briefly settle before returning to center"),
         (("正面站立", "保持正面", "面向镜头"), "keep a front-facing upright posture"),
         (("看镜头", "直视镜头", "眼神看镜头"), "maintain steady eye contact with the camera"),
         (("肩膀放松", "放松肩膀"), "keep both shoulders relaxed and level"),
@@ -144,7 +148,10 @@ def translate_motion_instructions(value: str) -> str:
         (("左手", "左前臂", "左臂"), "use the left forearm for the requested emphasis"),
         (("抬手", "抬起", "举手"), "raise the forearm slowly only to chest height"),
         (("开放手势", "打开手掌", "摊手"), "make one simple open-palm gesture with still fingers"),
+        (("单次", "一次", "只做一次"), "perform exactly one emphasis gesture, then keep both hands at rest"),
         (("缓慢", "慢慢"), "move with smooth slow acceleration and deceleration"),
+        (("1 秒", "1秒", "一秒"), "use roughly one second for the requested movement phase"),
+        (("半秒", "0.5 秒", "0.5秒"), "hold the requested pose for about half a second"),
         (("停顿", "停留"), "briefly hold the pose at sentence boundaries"),
         (("回到自然", "恢复自然", "平稳放下", "自然垂手"), "return smoothly to the relaxed starting pose"),
         (("轻微前倾", "略微前倾"), "lean forward only slightly and then return to center"),
@@ -156,6 +163,7 @@ def translate_motion_instructions(value: str) -> str:
         (("复杂手指", "手指动作"), "avoid finger articulation and keep fingers together"),
         (("仅头肩", "只做头肩"), "limit motion to the head, shoulders, and upper arms"),
         (("自然眨眼", "眨眼"), "blink naturally at a calm rate"),
+        (("自然呼吸", "呼吸动作"), "show subtle natural breathing through the chest and shoulders"),
     )
     controls = []
     for keywords, instruction in rules:
@@ -569,7 +577,14 @@ def generate_ai_body_motion(
     )
     custom_prompt = str(spec.get("motionPrompt", "")).strip()
     translated_prompt = translate_motion_instructions(custom_prompt)
-    prompt_text = " ".join(part for part in (default_prompt, custom_prompt, translated_prompt) if part).strip()
+    limb_constraint = ""
+    asks_right = any(word in custom_prompt for word in ("右手", "右前臂", "右臂"))
+    asks_left = any(word in custom_prompt for word in ("左手", "左前臂", "左臂"))
+    if asks_right and not asks_left:
+        limb_constraint = "Keep the left arm relaxed and the left hand out of frame; perform the described gesture only with the right forearm and right hand"
+    elif asks_left and not asks_right:
+        limb_constraint = "Keep the right arm relaxed and the right hand out of frame; perform the described gesture only with the left forearm and left hand"
+    prompt_text = " ".join(part for part in (default_prompt, custom_prompt, translated_prompt, limb_constraint) if part).strip()
     hand_negative = (
         "visible hands, visible fingers, emerging hands, "
         if hand_safety == "hidden"
@@ -648,6 +663,210 @@ def generate_ai_body_motion(
     return motion_video
 
 
+def build_pro_avatar_prompt(spec: dict) -> tuple[str, str]:
+    intensity = str(spec.get("motionIntensity", "natural"))
+    intensity_profiles = {
+        "subtle": "restrained presenter motion with subtle breathing, small slow nods, and minimal arm travel",
+        "natural": "natural presenter motion with relaxed breathing, occasional head nods, and one measured gesture at a time",
+        "expressive": "confident medium-amplitude presenter motion with clear but physically plausible arm emphasis",
+    }
+    motion_style = str(spec.get("motionStyle", "presenter"))
+    style_profiles = {
+        "presenter": "calm professional delivery, steady eye contact, controlled pacing, and a centered upright posture",
+        "product": "friendly product explanation, a slight forward lean for interest, and restrained open-palm emphasis",
+        "restrained": "formal business delivery with minimal asymmetrical motion and level relaxed shoulders",
+        "expressive": "energetic but realistic delivery with smooth acceleration, brief emphasis holds, and gentle recovery",
+        "head_shoulders": "motion limited to natural blinking, head, shoulders, breathing, and small upper-arm shifts",
+    }
+    hand_safety = str(spec.get("handSafety", "safe"))
+    hand_profiles = {
+        "safe": "keep hands near the lower frame edge; show at most one simple open palm with fingers together and still",
+        "hidden": "keep both hands and all fingers outside the frame, limiting motion to the head, shoulders, and upper arms",
+        "simple": "allow at most one visible hand at a time in one slow open-palm gesture with still joined fingers",
+    }
+    custom_prompt = str(spec.get("motionPrompt", "")).strip()
+    translated_prompt = translate_motion_instructions(custom_prompt)
+    limb_constraint = ""
+    asks_right = any(word in custom_prompt for word in ("右手", "右前臂", "右臂"))
+    asks_left = any(word in custom_prompt for word in ("左手", "左前臂", "左臂"))
+    if asks_right and not asks_left:
+        limb_constraint = "Keep the left arm relaxed and the left hand out of frame; perform the described gesture only with the right forearm and right hand"
+    elif asks_left and not asks_right:
+        limb_constraint = "Keep the right arm relaxed and the right hand out of frame; perform the described gesture only with the left forearm and left hand"
+    prompt_parts = [
+        "A photorealistic adult presenter framed from the waist up speaks directly to the camera in a stable locked shot.",
+        "Preserve the exact same identity, face shape, eye size, age, skin texture, hairstyle, clothing, body proportions, camera, lighting, and background throughout the entire video.",
+        intensity_profiles.get(intensity, intensity_profiles["natural"]),
+        style_profiles.get(motion_style, style_profiles["presenter"]),
+        hand_profiles.get(hand_safety, hand_profiles["safe"]),
+        limb_constraint,
+        "Speech drives accurate lip articulation, natural facial micro-expressions, blinking, breathing, shoulders, and upper-body timing. Every gesture starts smoothly, holds briefly only when requested, then returns smoothly to a relaxed centered pose.",
+        custom_prompt,
+        translated_prompt,
+        "Physically plausible arms and hands, realistic fabric response, natural motion continuity across the complete shot, commercial presenter video quality.",
+    ]
+    hand_negative = (
+        "visible hands, visible fingers, emerging hands, "
+        if hand_safety == "hidden"
+        else "complex finger articulation, rapidly emerging hands, "
+    )
+    negative_prompt = (
+        "static frozen body, mechanical repeated gesture, bad anatomy, distorted torso, twisted arms, missing arms, "
+        + hand_negative
+        + "malformed hands, fused fingers, extra fingers, missing fingers, hand morphing, rapid waving, identity drift, "
+        "changing face, changing age, enlarged eyes, crossed eyes, eye roll, distorted mouth, extra teeth, lip jitter, "
+        "fixed expression, motion jump, discontinuous pose, flicker, camera shake, zoom, blur, low detail"
+    )
+    prompt_text = ". ".join(part.strip().rstrip(".") for part in prompt_parts if part and part.strip()).strip() + "."
+    return prompt_text, negative_prompt
+
+
+def run_wangp_worker(command: list[str], cwd: Path) -> Path:
+    print(f"[执行] {command[0]} {command[1]} ...", file=sys.stderr, flush=True)
+    creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+    worker_env = os.environ.copy()
+    worker_env["PYTHONUTF8"] = "1"
+    worker_env["PYTHONIOENCODING"] = "utf-8"
+    process = subprocess.Popen(
+        [str(part) for part in command],
+        cwd=str(cwd),
+        env=worker_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=creation_flags,
+    )
+    result_files: list[str] = []
+    log_tail: list[str] = []
+    assert process.stdout is not None
+    for raw_line in process.stdout:
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("AVATAR_STUDIO_EVENT="):
+            try:
+                event = json.loads(line.split("=", 1)[1])
+                event_type = str(event.get("event", ""))
+                message = str(event.get("message", "")).strip()
+                if event_type == "progress":
+                    worker_value = float(event.get("progress", 0) or 0)
+                    if 0 <= worker_value <= 1:
+                        worker_value *= 100
+                    mapped = 69 + int(max(0, min(100, worker_value)) * 0.16)
+                    progress("pro_body_motion", mapped, message or "LongCat Pro 正在生成身体动作与原生口型")
+                elif event_type in {"initializing", "settings", "status", "info"} and message:
+                    progress("pro_body_motion", 68, message[:180])
+                elif event_type == "complete":
+                    result_files.extend(str(item) for item in event.get("files", []) if item)
+            except (ValueError, TypeError, json.JSONDecodeError):
+                log_tail.append(line)
+            continue
+        if line.startswith("AVATAR_STUDIO_RESULT="):
+            try:
+                payload = json.loads(line.split("=", 1)[1])
+                result_files.extend(str(item) for item in payload.get("files", []) if item)
+            except json.JSONDecodeError:
+                log_tail.append(line)
+            continue
+        log_tail.append(line)
+        log_tail = log_tail[-40:]
+        print(f"[WanGP] {line}", file=sys.stderr, flush=True)
+    return_code = process.wait()
+    if return_code != 0:
+        raise RuntimeError("LongCat Avatar Pro 生成失败：" + " | ".join(log_tail[-12:]))
+    for item in reversed(result_files):
+        candidate = Path(item)
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    raise RuntimeError("LongCat Avatar Pro 已结束，但没有返回可用的视频文件。")
+
+
+def generate_pro_avatar_motion(
+    spec: dict,
+    forward_video: Path,
+    voice_audio: Path,
+    work_dir: Path,
+    public_preview: Path,
+) -> Path:
+    digital_human_root = Path(spec["digitalHumanRoot"])
+    wangp_root = digital_human_root / "engines" / "Wan2GP"
+    python = wangp_root / "env_venv" / "Scripts" / "python.exe"
+    worker = Path(__file__).resolve().parent / "wangp_avatar_worker.py"
+    required = (python, worker, wangp_root / "wgp.py", wangp_root / "shared" / "api.py", wangp_root / "wgp_config.json")
+    missing = [str(path) for path in required if not path.exists()]
+    if missing:
+        raise RuntimeError("LongCat Avatar 1.5 Pro 环境未完整安装：" + "、".join(missing))
+
+    reference_image = select_motion_reference(spec, forward_video, work_dir)
+    duration = float(spec.get("targetDuration", get_media_duration(Path(spec["ffmpegPath"]), voice_audio)))
+    prompt_text, negative_prompt = build_pro_avatar_prompt(spec)
+    intensity = str(spec.get("motionIntensity", "natural"))
+    amplitude = {"subtle": 0.86, "natural": 1.0, "expressive": 1.14}.get(intensity, 1.0)
+    selected_resolution = str(spec.get("proResolution", "480x832"))
+    resolution_fallbacks = {
+        "480x832": ["480x832", "416x736", "384x672"],
+        "416x736": ["416x736", "384x672"],
+        "384x672": ["384x672"],
+        "832x480": ["832x480", "736x416", "672x384"],
+        "736x416": ["736x416", "672x384"],
+        "672x384": ["672x384"],
+    }
+    resolutions = resolution_fallbacks.get(selected_resolution, ["480x832", "416x736", "384x672"])
+    pro_output = work_dir / "longcat_result"
+    pro_output.mkdir(parents=True, exist_ok=True)
+    generated: Path | None = None
+    last_error: Exception | None = None
+    for attempt, resolution in enumerate(resolutions, start=1):
+        if attempt == 1:
+            progress("pro_body_motion", 67, f"正在用 LongCat Avatar 1.5 Pro 生成 {duration:.1f} 秒肢体动作与原生口型")
+        else:
+            progress("pro_body_motion", 67, f"显存不足，正在自动降至 {resolution} 重试；已有任务文件会保留")
+        attempt_dir = pro_output / f"attempt_{attempt}_{resolution}"
+        attempt_dir.mkdir(parents=True, exist_ok=True)
+        command = [
+            str(python), "-X", "utf8", str(worker),
+            "--wangp-root", str(wangp_root),
+            "--image", str(reference_image),
+            "--audio", str(voice_audio),
+            "--output-dir", str(attempt_dir),
+            "--prompt", prompt_text,
+            "--negative-prompt", negative_prompt,
+            "--model-type", "longcat_avatar_v1_5",
+            "--duration", f"{duration:.3f}",
+            "--resolution", resolution,
+            "--seed", str(int(spec.get("motionSeed", spec.get("seed", 43)))),
+            "--motion-amplitude", str(amplitude),
+            "--output-name", f"avatar-studio-pro-{safe_name(spec.get('jobId', 'job'))}-{resolution}",
+            "--profile", "4",
+            "--attention", "sage2",
+        ]
+        try:
+            generated = run_wangp_worker(command, wangp_root)
+            break
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            memory_error = any(token in message for token in ("out of memory", "insufficient", "unsufficient", "cuda error", "allocation"))
+            if not memory_error or attempt >= len(resolutions):
+                raise
+    if generated is None:
+        raise RuntimeError(str(last_error or "LongCat Avatar Pro 未生成视频"))
+
+    motion_video = work_dir / "pro_body_motion.mp4"
+    progress("pro_body_motion", 86, "Pro 肢体动作与原生口型已生成，正在标准化画面")
+    run([
+        str(spec["ffmpegPath"]), "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(generated), "-map", "0:v:0", "-an", "-r", "25",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", str(motion_video),
+    ])
+    public_preview.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(motion_video, public_preview)
+    return motion_video
+
+
 def build_atempo(factor: float) -> str:
     values = []
     current = float(factor)
@@ -687,7 +906,8 @@ def run_lip_sync(spec: dict, motion_video: Path, voice_audio: Path, work_dir: Pa
 
     if muse_talk:
         target_label = f"{float(spec.get('targetDuration', 50)):g}秒"
-        lip_progress = 86 if spec.get("motionEngine") == "ai_body" else 68
+        generated_motion = spec.get("motionEngine") in {"ai_body", "longcat_pro"}
+        lip_progress = 87 if generated_motion else 68
         progress("lipsync", lip_progress, f"正在使用MuseTalk精修{target_label}口型")
         result_dir = work_dir / "musetalk_result"
         result_dir.mkdir(parents=True, exist_ok=True)
@@ -707,7 +927,7 @@ def run_lip_sync(spec: dict, motion_video: Path, voice_audio: Path, work_dir: Pa
             "--ffmpeg_path", str(Path(spec["ffmpegPath"]).parent),
             "--whisper_dir", str(muse_talk / "models" / "whisper"),
             "--vae_type", "sd-vae",
-            "--fps", "30",
+            "--fps", "25" if spec.get("motionEngine") == "longcat_pro" else "30",
             "--batch_size", "2",
             "--extra_margin", "12" if spec.get("qualityPreset", "studio") == "studio" else "10",
             "--parsing_mode", "jaw",
@@ -729,7 +949,7 @@ def run_lip_sync(spec: dict, motion_video: Path, voice_audio: Path, work_dir: Pa
 
     if wav2lip:
         target_label = f"{float(spec.get('targetDuration', 50)):g}秒"
-        lip_progress = 86 if spec.get("motionEngine") == "ai_body" else 68
+        lip_progress = 87 if spec.get("motionEngine") in {"ai_body", "longcat_pro"} else 68
         progress("lipsync", lip_progress, f"正在使用Wav2Lip精修{target_label}口型")
         checkpoint = find_file(
             Path(spec["digitalHumanRoot"]) / "models",
@@ -830,7 +1050,13 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     base_name = safe_name(spec.get("outputName", "Seedance数字人"))
-    preview_label = "AI半身动作预览" if spec.get("mode") == "full" and spec.get("motionEngine") == "ai_body" else "无跳帧预览"
+    motion_engine = spec.get("motionEngine")
+    if spec.get("mode") == "full" and motion_engine == "longcat_pro":
+        preview_label = "LongCat-Pro动作预览"
+    elif spec.get("mode") == "full" and motion_engine == "ai_body":
+        preview_label = "AI半身动作预览"
+    else:
+        preview_label = "无跳帧预览"
     preview_path = output_dir / f"{base_name}_{stamp}_{preview_label}.mp4"
 
     try:
@@ -852,16 +1078,27 @@ def main() -> int:
             natural_duration = get_media_duration(Path(spec["ffmpegPath"]), voice_audio)
             spec["targetDuration"] = max(0.5, min(300.0, natural_duration))
             progress("motion", 64, f"自然语速成片时长为{spec['targetDuration']:.1f}秒")
-        if spec.get("motionEngine") == "ai_body":
+        if spec.get("motionEngine") == "longcat_pro":
+            motion_video = generate_pro_avatar_motion(spec, forward_video, voice_audio, work_dir, preview_path)
+        elif spec.get("motionEngine") == "ai_body":
             motion_video = generate_ai_body_motion(spec, forward_video, voice_audio, work_dir, preview_path)
         else:
             motion_video = create_motion_bed(spec, forward_video, work_dir, preview_path)
-        lip_video = run_lip_sync(spec, motion_video, voice_audio, work_dir)
+        if spec.get("motionEngine") == "longcat_pro" and spec.get("proLipSync", "native") == "native":
+            progress("lipsync", 89, "正在保留 LongCat 原生口型和脸部细节")
+            lip_video = motion_video
+        else:
+            lip_video = run_lip_sync(spec, motion_video, voice_audio, work_dir)
         output_path = output_dir / f"{base_name}_{stamp}_数字人成片.mp4"
         subtitle_path = create_subtitles(spec, float(spec.get("targetDuration", 50)), output_dir, base_name, stamp)
         mux_final(spec, lip_video, voice_audio, output_path, subtitle_path)
         profile_label = "Studio高质量" if spec.get("qualityPreset", "studio") == "studio" else "快速"
-        motion_label = "AI半身动作 + " if spec.get("motionEngine") == "ai_body" else ""
+        if spec.get("motionEngine") == "longcat_pro":
+            motion_label = "LongCat Avatar 1.5 Pro + "
+        elif spec.get("motionEngine") == "ai_body":
+            motion_label = "EchoMimicV3 快速动作 + "
+        else:
+            motion_label = ""
         completion_message = f"{profile_label}{motion_label}数字人成片已生成"
         progress("complete", 100, completion_message)
         emit(

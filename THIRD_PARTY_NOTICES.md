@@ -5,6 +5,8 @@ source code, model weights and licenses remain owned by their respective
 authors.
 
 - EchoMimicV3: <https://github.com/antgroup/echomimic_v3>
+- WanGP (the Pro engine integration layer): <https://github.com/DeepBeepMeep/Wan2GP>
+- LongCat Video Avatar 1.5 model distribution used by WanGP: <https://huggingface.co/DeepBeepMeep/LongCat>
 - MuseTalk: <https://github.com/TMElyralab/MuseTalk>
 - F5-TTS: <https://github.com/SWivid/F5-TTS>
 - FFmpeg: <https://ffmpeg.org/>
